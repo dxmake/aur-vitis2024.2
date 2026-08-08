@@ -29,10 +29,10 @@
 # wrap the `getpwuid()` function and modify the original return value for uid==0.
 
 pkgname=vitis
-_srcname=FPGAs_AdaptiveSoCs_Unified_SDI
-_pkgver=2025.2.1  # used in install paths
+_srcname=FPGAs_AdaptiveSoCs_Unified
+_pkgver=2024.2  # used in install paths
 pkgver=${_pkgver}
-_more_ver=0320_0604
+_more_ver=1113_2356
 pkgrel=1
 pkgdesc="FPGA/CPLD design suite for Xilinx devices"
 url="https://www.xilinx.com/products/design-tools/vitis.html"
@@ -44,7 +44,7 @@ makedepends=('gawk' 'python')
 # lib paths appropriately.
 depends=(
     'gcc-libs'                  # libgcc_s.so.1 libgomp.so.1 libstdc++.so.6
-    'gtk2'                      # libgdk-x11-2.0.so.0 libgtk-x11-2.0.so.0
+    'gtk2-compat'                      # libgdk-x11-2.0.so.0 libgtk-x11-2.0.so.0
     'gtk3'                      # libgdk-3.so.0 libgtk-3.so.0
     ## According to toplevel installLibs.sh:
     'gcc'                       # for Vitis
@@ -75,6 +75,10 @@ depends=(
     'pango'                     # libpango-1.0.so.0 libpangocairo-1.0.so.0 libpangoft2-1.0.so.0
     'pcre2'                     # for glib2
     'util-linux-libs'           # libuuid.so.1
+    'libxcrypt-compat'
+    'libpfm'
+    'ncurses5-compat-libs'
+    'openssl-1.1'
 )
 optdepends=(
     'dbus: for Vitis xsct if Xvfb is used'
@@ -116,7 +120,7 @@ source=("file:///${_srcname}_${pkgver}_${_more_ver}.tar"
         'spoof_homedir.c')
 
 # checksum from https://www.xilinx.com/support/download.html
-md5sums=('11183f1b399d176a4ff4424a7c0603f5'
+md5sums=('3535edd134fc336c6c44de6ba5ef1dc5'
          '69d14ad64f6ec44e041eaa8ffcb6f87c')
 
 # takes forever for probably minimal gain
@@ -140,16 +144,29 @@ package() {
         --product Vitis \
         --edition 'Vitis Unified Software Platform' \
         --location "$pkgdir/opt/Xilinx"
-    sed -i '/^Modules=/s,:0\>,:1,g' "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    # 先全部禁用，再只启用需要的 6 个模块
+    sed -i '/^Modules=/s/:1/:0/g' "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/Zynq-7000:0/Zynq-7000:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/Spartan-7:0/Spartan-7:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/Artix-7:0/Artix-7:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/Kintex-7:0/Kintex-7:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/Virtex-7:0/Virtex-7:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
+    sed -i '/^Modules=/s/DocNav:0/DocNav:1/g' \
+        "$srcdir"/installer_temp/.Xilinx/install_config.txt
     LD_PRELOAD="$srcdir/spoof_homedir.so:$LD_PRELOAD" ./xsetup \
         --config "$srcdir"/installer_temp/.Xilinx/install_config.txt \
         --batch Install \
         --agree XilinxEULA,3rdPartyEULA
 
     # install udev rules
-    install -Dm644 "$pkgdir/opt/Xilinx/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-digilent-usb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
-    install -Dm644 "$pkgdir/opt/Xilinx/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-ftdi-usb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
-    install -Dm644 "$pkgdir/opt/Xilinx/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-pcusb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
+    install -Dm644 "$pkgdir/opt/Xilinx/Vivado/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-digilent-usb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
+    install -Dm644 "$pkgdir/opt/Xilinx/Vivado/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-ftdi-usb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
+    install -Dm644 "$pkgdir/opt/Xilinx/Vivado/${_pkgver}/data/xicom/cable_drivers/lin64/install_script/install_drivers/52-xilinx-pcusb.rules" -t "$pkgdir/usr/lib/udev/rules.d/"
 
     # install desktop files
     for deskfile in "$srcdir"/installer_temp/Desktop/*.desktop; do
@@ -157,20 +174,22 @@ package() {
         install -Dm644 -t "$pkgdir/usr/share/applications/" "$deskfile"
     done
 
-    # Remove $pkgdir from load paths in binaries
+    # Remove $pkgdir from load paths in binaries (only if relocator exists)
     _relocator=$pkgdir/opt/Xilinx/${_pkgver}/data/emulation/qemu/comp/qemu/relocate_sdk
-    # old_prefix is hardcoded in the relocator script,
-    # but the relocator has already run, so we need to update it.
-    sed -i -e '/old_prefix *=[^=]/s|"[^"]*"|"'"${_relocator%/*}"'"|' \
-        "$_relocator".py
-    # Only remove $pkgdir in the to-be-stored strings, i.e. 2nd, 3rd occurrence,
-    # but leave $pkgdir where needed to find files
-    sed -i -e "/^\\\${PYTHON}/{;s|$pkgdir||2;s|$pkgdir||2;}" "$_relocator".sh
-    # Run the fixed relocator
-    "$_relocator".sh
-    # Now remove the remaining traces of $pkgdir
-    sed -i -e "s|$pkgdir||g" "$_relocator".* \
-        "${_relocator%/*}"/environment-setup-*
+    if [ -f "$_relocator.sh" ]; then
+        # old_prefix is hardcoded in the relocator script,
+        # but the relocator has already run, so we need to update it.
+        sed -i -e '/old_prefix *=[^=]/s|"[^"]*"|"'"${_relocator%/*}"'"|' \
+            "$_relocator".py
+        # Only remove $pkgdir in the to-be-stored strings, i.e. 2nd, 3rd occurrence,
+        # but leave $pkgdir where needed to find files
+        sed -i -e "/^\\\${PYTHON}/{;s|$pkgdir||2;s|$pkgdir||2;}" "$_relocator".sh
+        # Run the fixed relocator
+        "$_relocator".sh
+        # Now remove the remaining traces of $pkgdir
+        sed -i -e "s|$pkgdir||g" "$_relocator".* \
+            "${_relocator%/*}"/environment-setup-*
+    fi
     find "$pkgdir/opt/Xilinx" -name '*settings64*' -type f \
         -exec sed -i -e "s|$pkgdir||g" '{}' \+
 
